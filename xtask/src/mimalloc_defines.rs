@@ -1,5 +1,5 @@
-//! `check-mimalloc-defines`: the allocator's security defines are written in one place, and the repo's
-//! own files that could change them are held to that.
+//! `check-mimalloc-defines`: the allocator's security defines are written in one place, and the three
+//! files that carry or read the list are held to that.
 //!
 //! The C is compiled by two paths - the vendored `libmimalloc-sys/build.rs` (bare cargo, and the
 //! nix clippy and nextest checks) and `nix/mimalloc.nix` (the cached archive the shipped binaries
@@ -12,25 +12,35 @@
 //! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture or forbidden define itself;
 //! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`], applies the result in a loop, and
 //!    writes no posture or forbidden define itself;
-//! 4. `.cargo/config.toml`'s `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the
-//!    C compiler after the defines, and the names that do are an open set, so this is an allowlist),
-//!    `[build]` sets no `rustc-wrapper` or `rustc-workspace-wrapper` (cc-rs puts one in front of the C
-//!    compiler), and there is no `[target.*.mimalloc]` override (cargo would skip `build.rs`).
+//! 4. `.cargo/config.toml` is the only cargo config (no extensionless `.cargo/config`, which cargo
+//!    prefers), its `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the C
+//!    compiler after the defines, and the names that do are an open set, so this is an allowlist),
+//!    `[build]` sets none of [`BUILD_KEYS`], and there is no `[target.*.mimalloc]` override (cargo
+//!    would skip `build.rs`).
 //!
 //! [`posture`] is `vendor/mimalloc_rust/libmimalloc-sys/posture.rs`, included by path: the file
 //! `build.rs` compiles is the file the tests here run, so the build refusal is tested, not described.
 //!
-//! LIMITS. The check on 2 and 3 is textual, over code with whole-line comments stripped, so a
-//! define spelled in a way no posture name appears in (`concat!`, `format!`) is not seen, a block
-//! comment is read as code, and the loop is found by its text, not run. It shows that the files point
-//! at the one list, not that the nix expression expands it: `nix/mimalloc.nix` asserts that itself
-//! on every build, and `nix/assert-allocator-posture.sh` reads the linked binary. On 4, only
-//! this one config file is read, and in it only `[env]`, `[target.*.mimalloc]` and the two `[build]`
-//! wrapper keys: other `[build]` keys, a variable in the shell, a parent directory's or the user's
-//! cargo config, and `--config` are not seen. Nothing
-//! reads the cargo-path allocator back at run time, and a prebuilt archive named by
-//! `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`. It does not stop one change from
-//! editing the list, [`posture::POSTURE`] and this gate together; that is a review decision.
+//! LIMITS, stated once; `build.rs`, `VENDOR.md`, `.cargo/config.toml` and the skill point here.
+//!
+//! - NOT READ: `Cargo.toml` (the `mimalloc` path dependency), `vendor/mimalloc_rust/Cargo.toml`,
+//!   the vendored `config.h` (an `#undef` there reaches the bare-cargo build), `nix/shipped.nix`
+//!   (which archive ships), and the dev-shell environment.
+//! - In `.cargo/config.toml` only `[env]`, `[build]` and `[target.*.mimalloc]` are read. Other
+//!   `[target.*]` keys (linker, rustflags), other tables, the shell, other cargo configs and
+//!   `--config` are not.
+//! - The bare-cargo build is open to any compiler or flag variable cc-rs reads from the
+//!   environment (`CC*`, `CFLAGS*`, their `HOST_` and `TARGET_` variants) and, on nix, the cc-wrapper's
+//!   `NIX_CFLAGS_COMPILE*`: cc-rs applies them after the defines. No check here reads that build back
+//!   at run time. A prebuilt archive named by `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`.
+//! - The check on 2 and 3 is textual, over code with whole-line comments stripped, so a define
+//!   spelled in a way no posture name appears in (`concat!`, `format!`) is not seen, a block comment
+//!   is read as code, and the loop is found by its text, not run. How `build.rs` computes `secure` is
+//!   not held. The gate shows that the files point at the one list, not that the nix expression
+//!   expands it: `nix/mimalloc.nix` asserts that itself on every build, and
+//!   `nix/assert-allocator-posture.sh` reads the linked binary.
+//! - It does not stop one change from editing the list, [`posture::POSTURE`] and this gate together;
+//!   that is a review decision.
 
 use std::fmt;
 use std::path::Path;
@@ -43,6 +53,7 @@ mod posture;
 
 const NAME: &str = "xtask check-mimalloc-defines";
 const CONFIG: &str = ".cargo/config.toml";
+const SHADOW_CONFIG: &str = ".cargo/config";
 const NIX: &str = "nix/mimalloc.nix";
 const BUILD_RS: &str = "vendor/mimalloc_rust/libmimalloc-sys/build.rs";
 const VARIABLE: &str = "MIMALLOC_DEFINES";
@@ -58,8 +69,15 @@ enum ConfigFault {
     Posture(posture::PostureError),
 }
 
-/// The `[build]` keys that name a program cargo hands to build scripts as `RUSTC_WRAPPER`.
-const WRAPPER_KEYS: [&str; 2] = ["rustc-wrapper", "rustc-workspace-wrapper"];
+/// The `[build]` keys that replace or wrap rustc, and why each is refused.
+const BUILD_KEYS: [(&str, &str); 3] = [
+    (
+        "rustc-wrapper",
+        "cc-rs reads `RUSTC_WRAPPER` and puts one named `sccache`, `cachepot`, `buildcache` or `kache` in front of the C compiler",
+    ),
+    ("rustc-workspace-wrapper", "it wraps rustc for the workspace crates"),
+    ("rustc", "it replaces rustc for every compile, build scripts included"),
+];
 
 impl fmt::Display for ConfigFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -88,11 +106,13 @@ enum Finding {
     EnvKey {
         key: String,
     },
-    /// A `[build]` wrapper: cc-rs puts one named `sccache`, `cachepot`, `buildcache` or `kache` in
-    /// front of the C compiler.
-    BuildWrapper {
+    /// A `[build]` key that replaces or wraps rustc.
+    BuildKey {
         key: &'static str,
+        why: &'static str,
     },
+    /// An extensionless `.cargo/config`: cargo uses it instead of `.cargo/config.toml` when both exist.
+    ShadowConfig,
     /// A `[target.<triple>.mimalloc]` table: cargo would skip `build.rs` for the `links` crate.
     LinkOverride {
         triple: String,
@@ -118,9 +138,10 @@ impl fmt::Display for Finding {
                 f,
                 "{CONFIG}: `[env] {key}` is not allowed: `[env]` holds only `{VARIABLE}`, because any other variable can reach the C compiler or its flags after the defines"
             ),
-            Self::BuildWrapper { key } => write!(
+            Self::BuildKey { key, why } => write!(f, "{CONFIG}: `[build] {key}` is not allowed: {why}"),
+            Self::ShadowConfig => write!(
                 f,
-                "{CONFIG}: `[build] {key}` is not allowed: cc-rs reads `RUSTC_WRAPPER` and puts one named `sccache`, `cachepot`, `buildcache` or `kache` in front of the C compiler"
+                ".cargo/config exists: cargo uses the file without the extension when both exist, so it would replace {CONFIG}"
             ),
             Self::LinkOverride { triple } => write!(
                 f,
@@ -151,7 +172,7 @@ fn parse_config(text: &str) -> Result<toml::Table, ConfigFault> {
         .map_err(|error: toml::de::Error| ConfigFault::NotToml(error.message().to_owned()))
 }
 
-/// What `.cargo/config.toml` holds beside the list: other `[env]` keys, `[build]` wrappers, and the
+/// What `.cargo/config.toml` holds beside the list: other `[env]` keys, `[build]` keys that replace or wrap rustc, and the
 /// `mimalloc` link overrides under `[target]`.
 fn config_hazards(table: &toml::Table) -> Vec<Finding> {
     let env = table.get("env").and_then(toml::Value::as_table);
@@ -161,17 +182,17 @@ fn config_hazards(table: &toml::Table) -> Vec<Finding> {
         .filter(|key| key.as_str() != VARIABLE)
         .map(|key| Finding::EnvKey { key: key.clone() });
     let build = table.get("build").and_then(toml::Value::as_table);
-    let wrappers = WRAPPER_KEYS
+    let build_keys = BUILD_KEYS
         .into_iter()
-        .filter(|key| build.is_some_and(|build| build.contains_key(*key)))
-        .map(|key| Finding::BuildWrapper { key });
+        .filter(|(key, _)| build.is_some_and(|build| build.contains_key(*key)))
+        .map(|(key, why)| Finding::BuildKey { key, why });
     let targets = table.get("target").and_then(toml::Value::as_table);
     let overrides = targets
         .into_iter()
         .flatten()
         .filter(|(_, target)| target.as_table().is_some_and(|target| target.contains_key("mimalloc")))
         .map(|(triple, _)| Finding::LinkOverride { triple: triple.clone() });
-    keys.chain(wrappers).chain(overrides).collect()
+    keys.chain(build_keys).chain(overrides).collect()
 }
 
 fn config_list(table: &toml::Table) -> Result<Vec<posture::Define>, ConfigFault> {
@@ -223,6 +244,9 @@ struct Judgement {
 fn judge(root: &Path) -> Judgement {
     let mut findings = Vec::new();
     let mut defines = Vec::new();
+    if root.join(SHADOW_CONFIG).exists() {
+        findings.push(Finding::ShadowConfig);
+    }
     match read(root, CONFIG) {
         Err(finding) => findings.push(finding),
         Ok(text) => match parse_config(&text) {
@@ -275,7 +299,7 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         .map(|define| format!("{}={}", define.name(), define.value().unwrap_or("1")))
         .collect();
     println!(
-        "{NAME}: ok - `{VARIABLE}` is `{}`, forced in {CONFIG}, whose `[env]` holds nothing else and which sets no wrapper and no link override; \
+        "{NAME}: ok - `{VARIABLE}` is `{}`, forced in {CONFIG}, whose `[env]` holds nothing else and which sets no `[build]` rustc key and no link override; \
          {NIX} and {BUILD_RS} read it and write no posture define. Textual over code, so it shows the wiring and not the expansion.",
         list.join(" ")
     );

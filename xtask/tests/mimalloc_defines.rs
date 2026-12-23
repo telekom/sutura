@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
-//! `check-mimalloc-defines` through the real, built `xtask` binary. The unit cells in the gate's own
-//! module prove each branch; these keep the mechanical red-before-green proof: a tree without the
-//! gate answers `unknown task`, so every cell here is red against base with nothing written for it.
+//! `check-mimalloc-defines` through the real, built `xtask` binary. These keep the mechanical
+//! red-before-green proof: a tree without the gate answers `unknown task`, so every cell here is red
+//! against base with nothing written for it.
 //! `tests/vendor_count.rs` is the shape this copies.
 
 #![cfg(test)]
@@ -138,9 +138,9 @@ fn an_entry_without_force_fails_through_the_real_binary() {
 
 #[test]
 fn a_missing_entry_fails_through_the_real_binary() {
-    let (code, stderr) = verdict("no-entry", "[env]\nOTHER = \"1\"\n", NIX, BUILD_RS);
+    let (code, stderr) = verdict("no-entry", "[env]\n", NIX, BUILD_RS);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MIMALLOC_DEFINES"), "{stderr}");
+    assert!(stderr.contains("has no `[env] MIMALLOC_DEFINES` entry"), "{stderr}");
 }
 
 #[test]
@@ -244,12 +244,25 @@ fn an_env_key_beside_the_list_fails_through_the_real_binary() {
 
 #[test]
 fn a_build_wrapper_in_the_config_fails_through_the_real_binary() {
-    for key in ["rustc-wrapper", "rustc-workspace-wrapper"] {
+    for key in ["rustc-wrapper", "rustc-workspace-wrapper", "rustc"] {
         let text = format!("{}[build]\n{key} = \"sccache\"\n", config(GOOD));
         let (code, stderr) = verdict("build-wrapper", &text, NIX, BUILD_RS);
         assert_eq!(code, Some(1), "{key}: {stderr}");
         assert!(stderr.contains(&format!("`[build] {key}` is not allowed")), "{key}: {stderr}");
     }
+}
+
+#[test]
+fn an_extensionless_cargo_config_fails_through_the_real_binary() {
+    let root = tree("shadow", &config(GOOD), NIX, BUILD_RS);
+    std::fs::write(root.join(".cargo/config"), config(GOOD)).expect("the shadowing config");
+    let output = run(&root);
+    std::fs::remove_dir_all(&root).expect("remove the owned fixture");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(".cargo/config exists"),
+        "{output:?}"
+    );
 }
 
 #[test]

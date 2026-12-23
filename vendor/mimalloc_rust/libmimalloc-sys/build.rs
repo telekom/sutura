@@ -27,19 +27,10 @@ fn main() {
     // `.cargo/config.toml` owns the list (`[env]`, `force = true`) and `nix/mimalloc.nix` reads the
     // same entry. This is upstream 3.7.3's own variable and parse rule; what is added is the refusal.
     // A `secure` build whose list is absent, weaker or wider than `posture::POSTURE` stops here, ahead
-    // of the prebuilt-archive branch. `cargo xtask check-mimalloc-defines` holds that no define is
-    // written in this file, that the loop below applies the list, and that `.cargo/config.toml` holds
-    // no `[env]` key but the list, no `[build]` wrapper and no `[target.*.mimalloc]` override. It does
-    // not hold how `secure` is computed below: `let secure = false;` would stay green.
-    //
-    // WHAT THIS DOES NOT COVER on this path. cc-rs applies `CFLAGS` and `CFLAGS_<triple>`
-    // AFTER these defines ("to allow these to override everything else"), so such a variable
-    // set in the shell, in a cargo config the gate does not read, or on `--config` (and `[build]` keys
-    // beyond the two wrappers) can undo a define
-    // here and nothing reads the result back. The loop is checked by its text, not run. The
-    // prebuilt-archive branch checks the list, not the archive it links. The nix path does not
-    // share the compiler-variable gap: it runs the same compiler and flags through `-E -dM` and
-    // requires each define.
+    // of the prebuilt-archive branch. `cargo xtask check-mimalloc-defines` holds the rest of the
+    // arrangement; its module header states what it does not read, including that cc-rs applies
+    // compiler and flag variables from the environment after these defines and that nothing reads
+    // this build back. The nix path preprocesses its own flags and requires each define.
     println!("cargo:rerun-if-env-changed=MIMALLOC_DEFINES");
     let secure = env::var_os("CARGO_FEATURE_SECURE").is_some();
     let defines = posture::resolve(env::var("MIMALLOC_DEFINES").ok().as_deref(), secure)

@@ -81,9 +81,11 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 # then refuses to build. No THP define is set: nothing here enables `no_thp`.
 #
 # `cargo xtask check-mimalloc-defines` refuses any other key in this `[env]` (the variables that reach the
-# C compiler after the defines are an open set), a `[build]` `rustc-wrapper` or `rustc-workspace-wrapper`,
-# and any `[target.*.mimalloc]` table (a `links` override skips `build.rs`). It reads this file only: the
-# shell, another cargo config, `--config` and other `[build]` keys are not seen, and the bare-cargo build
-# is not read back at run time. The nix path is: it preprocesses its own flags and requires every define.
+# C compiler after the defines are an open set), a `[build]` `rustc-wrapper`, `rustc-workspace-wrapper` or
+# `rustc`, an extensionless `.cargo/config`, and any `[target.*.mimalloc]` table (a `links` override skips
+# `build.rs`). It reads only those parts of this file: other `[target.*]` keys (linker, rustflags), other
+# tables, the shell, other cargo configs and `--config` are not read, and nothing reads the bare-cargo
+# allocator back at run time. The header of `xtask/src/mimalloc_defines.rs` states the limits once. The nix
+# path preprocesses its own flags at build time and requires every define.
 [env]
 MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1", force = true }
