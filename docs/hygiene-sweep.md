@@ -30,6 +30,7 @@ A diff of `docs/*.md` and `mkdocs.yml` cannot change a byte any of these reads.
 | `check-arrow` | `Cargo.lock` and `devco/arrow-majors-allow` |
 | `check-lock-coverage` | every `Cargo.lock` the repo walk finds, and `.github/dependabot.yml` |
 | `check-vendor-count` | `VENDOR.md`'s mimalloc row, `Cargo.toml` and `REUSE.toml` |
+| `check-mimalloc-defines` | `.cargo/config.toml`, `nix/mimalloc.nix` and the vendored `libmimalloc-sys/build.rs`, for the allocator's one define list |
 | `check-shared-client` | `Cargo.lock` |
 | `check-attribution-owner` | the ABSENCE of `ATTRIBUTION.md` at the repo root, and `.github/workflows/release.yml` for whether the release still generates the attribution asset |
 | `check-api-pages-untracked` | the ABSENCE of any tracked path under `docs/api/`, from the repository file listing |

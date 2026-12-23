@@ -17,17 +17,15 @@ regex = "1.13"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# `check-mimalloc-defines` reads `.cargo/config.toml`, and `tests/changelog_records.rs` parses the
+# real `cliff.toml`; the root manifest is at the line cap, so it is declared here, like `proc-macro2`.
+toml = "1.1"
 
 # The per-worktree naming and the endpoint discovery file. `xtask` provisions and `sutura-dev`
 # names, and the edge points this way so there is ONE function supplying the compose project - the
 # same one a test harness and `sutura-dev` read. Two copies of that derivation is how start and stop
 # come to disagree about which network to remove.
 sutura-dev = { workspace = true }
-
-[dev-dependencies]
-# `tests/changelog_records.rs` parses the real `cliff.toml`; the root manifest is at the line cap, so
-# it is declared here, like `proc-macro2`.
-toml = "1.1"
 
 [lints]
 workspace = true

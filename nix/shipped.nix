@@ -348,14 +348,16 @@ let
 
   # The cross toolchain and build environment for one target, shared by `crossFor` and
   # `linkedDriversTests`.
+  crossPkgsFor = target: import nixpkgs {
+    inherit system;
+    overlays = [ (import rust-overlay) ];
+    crossSystem = { config = target; };
+  };
+
   crossEnv = { target, profile }:
     let
       isMusl = pkgs.lib.hasSuffix "-linux-musl" target;
-      crossPkgs = import nixpkgs {
-        inherit system;
-        overlays = [ (import rust-overlay) ];
-        crossSystem = { config = target; };
-      };
+      crossPkgs = crossPkgsFor target;
       crossLib = (crane.mkLib crossPkgs).overrideToolchain
         (p: p.rust-bin.fromRustupToolchainFile ../devco/rust-toolchain-nightly.toml);
       args = commonArgs // {
@@ -391,6 +393,23 @@ let
       };
     in
     { inherit crossLib args; };
+
+  # THE ALLOCATOR ARCHIVE OF EVERY RELEASE TRIPLE, AND NOTHING ELSE: one `nix build` that realises
+  # `nix/mimalloc.nix` for each, so the derivation's own assertion over the security defines runs
+  # for `aarch64-unknown-linux-musl` too. A pull request links only two triples (`cross-link.yml`),
+  # and no binary is linked here. At the `ci` profile, like the link check; the defines do not vary
+  # with the profile, only the optimisation level does. Limit: it proves what the compiler is told for
+  # that triple (`nix/mimalloc.nix` says exactly what), not what a linked binary does.
+  mimallocArchives = pkgs.linkFarm "mimalloc-archives" (map
+    (t: {
+      name = t;
+      path = mimallocFor {
+        targetPkgs = if t == hostRustTarget then pkgs else crossPkgsFor t;
+        optLevel = optLevelFor "ci";
+        isMusl = pkgs.lib.hasSuffix "-linux-musl" t;
+      };
+    })
+    releaseTargets);
 
   # ALL FOUR LINKED DRIVERS IN ONE STATIC MUSL BINARY, RUN - `github.com/telekom/sutura#913`'s musl
   # decision, in a TEST build: the release hands its link the same archives
@@ -928,6 +947,7 @@ in
     imageTargets
     linkedDriversTests
     keyFor
+    mimallocArchives
     nativeBinaries
     localImages
     nativeFor

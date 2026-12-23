@@ -11,6 +11,21 @@
 { pkgs }:
 
 let
+  # THE SECURITY DEFINES, read from the file that owns them. `.cargo/config.toml`'s `[env]
+  # MIMALLOC_DEFINES` is also what `libmimalloc-sys/build.rs` compiles with, so the two build paths
+  # take one list by construction; `cargo xtask check-mimalloc-defines` holds that nothing here
+  # writes one by hand. Parsed as upstream does: split on whitespace or comma, an item with no `=`
+  # is `NAME=1`. A missing entry or a malformed item fails evaluation.
+  mimallocDefines =
+    let
+      list = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;
+      parse = item:
+        let m = builtins.match "([A-Za-z_][A-Za-z0-9_]*)(=(.*))?" item; in
+        if m == null then throw "MIMALLOC_DEFINES: `${item}` is not NAME or NAME=VALUE"
+        else { name = builtins.elemAt m 0; value = if builtins.elemAt m 2 == null then "1" else builtins.elemAt m 2; };
+    in
+    map parse (builtins.filter (item: builtins.isString item && item != "") (builtins.split "[ \t\n,]+" list));
+
   # The allocator's C, compiled in its own derivation rather than by the build script.
   #
   # WHY A DERIVATION. `vendor/mimalloc_rust` is a PATH dependency, so crane's shared
@@ -33,11 +48,14 @@ let
   # the build script itself compiles - means none of those defaults exist to override.
   #
   # THE FLAGS ARE A MEASUREMENT, not a design: they are what cc-rs passes today, captured
-  # with `CC_ENABLE_DEBUG_OUTPUT=1`. The one addition is `-DMI_PADDING_CHECK_BYTES=1`,
-  # because 3.5.0 redefined `MI_SECURE=4` to mean level 3 and moved byte-precise
-  # buffer-overflow checking to level 5; without it a `secure level: 4` line would be
-  # quietly weaker than the one it replaces. See issue #5.
+  # with `CC_ENABLE_DEBUG_OUTPUT=1`. The security defines are not among them - they come from
+  # `.cargo/config.toml`, parsed above.
   mimallocVersion = "3.7.3";
+  defineFlags = map (d: "-D${d.name}=${d.value}") mimallocDefines;
+  expectMacro = d: ''
+    grep -qxF ${pkgs.lib.escapeShellArg "#define ${d.name} ${d.value}"} macros.txt \
+      || { printf '%s\n' ${pkgs.lib.escapeShellArg "mimalloc: the preprocessor does not see ${d.name}=${d.value}"} >&2; exit 1; }
+  '';
   mimallocFor = { targetPkgs, optLevel, isMusl }:
     let
       # ARMv8.3 FLOOR for the aarch64 targets, deliberately. The pinned mimalloc gains from
@@ -65,36 +83,28 @@ let
       # Matches cc-rs, which sets it for the same reason: a timestamp in the archive
       # would make the output differ between builds.
       env.ZERO_AR_DATE = "1";
-      # GUARD-PAGE SAMPLING (MI_GUARDED) IS COMPILED IN, DORMANT BY DEFAULT. Its own gate in
-      # `include/mimalloc/config.h:106-107` needs `MI_DEBUG && !defined(NDEBUG)`, which this release
-      # build never has, so `-DMI_GUARDED=1` below OVERRIDES that gate rather than satisfying
-      # it - the same override `build.rs` makes. Upstream's own design is that guarded mode
-      # with no ACTIVE guard page costs close to nothing next to plain release mode, which is
-      # why it ships compiled in rather than as a separate build: the expensive part is a
-      # guarded allocation itself (at least one extra page, ~8 KiB, plus OS protection calls),
-      # so it is sampled rather than universal. `-DMI_DEFAULT_GUARDED_SAMPLE_RATE=0` is written
-      # explicitly even though it is upstream's own current default, because dormant-by-default
-      # is the whole point of shipping this compiled in - a future upstream flip of that
-      # default must not silently arm guard pages in a production binary that never asked for
-      # them. Upstream secure environment mode ignores `MIMALLOC_GUARDED_SAMPLE_RATE`;
-      # this build preserves that restriction, so environment settings cannot arm sampling.
-      # `MIMALLOC_VERBOSE=1` still reports the allocator's effective options.
-      # BOTH build paths must carry `MI_GUARDED=1` and the same default rate - this file's `cc`
-      # invocation and `build.rs`'s `MI_SECURE` define - or the two link paths disagree on
-      # allocator security behaviour, the same hazard `VENDOR.md`'s version-drift paragraph
-      # names, extended to compile-time posture.
+      # THE POSTURE IS CHECKED AS BUILT. After compiling, the same flags go through the preprocessor
+      # (`-E -dM`) and every define from `.cargo/config.toml` must come out as itself, plus
+      # `MI_PADDING 1`, which `config.h` derives from `MI_SECURE>=4`. A list that expanded wrongly, or
+      # a release that stops honouring `MI_SECURE=4`, fails this derivation on every target it builds.
+      # Limit: this shows what the compiler is told, not that the C reads each name - a misspelt define
+      # is accepted and does nothing. `MIMALLOC_VERBOSE=1` on the linked binary is the runtime proof
+      # (`nix/assert-allocator-posture.sh`), and it cannot show `MI_PADDING_CHECK_BYTES`.
       buildPhase = ''
         runHook preBuild
-        $CC -O${optLevel} -ffunction-sections -fdata-sections -fPIC \
-          -I include -I src \
-          -Wall -Wextra -Wno-error=date-time \
-          -ftls-model=initial-exec \
-          -DMI_SECURE=4 -DMI_PADDING_CHECK_BYTES=1 \
-          -DMI_GUARDED=1 -DMI_DEFAULT_GUARDED_SAMPLE_RATE=0 \
-          -DMI_DEBUG=0 -DMI_BUILD_RELEASE -DNDEBUG \
-          ${pkgs.lib.optionalString isMusl "-DMI_LIBC_MUSL=1"} \
-          ${pkgs.lib.optionalString isAarch64 "-march=armv8.3-a"} \
-          -c src/static.c -o static.o
+        cflags=(
+          -O${optLevel} -ffunction-sections -fdata-sections -fPIC
+          -I include -I src
+          -Wall -Wextra -Wno-error=date-time
+          -ftls-model=initial-exec
+          ${pkgs.lib.escapeShellArgs defineFlags}
+          -DMI_DEBUG=0 -DMI_BUILD_RELEASE -DNDEBUG
+          ${pkgs.lib.optionalString isMusl "-DMI_LIBC_MUSL=1"}
+          ${pkgs.lib.optionalString isAarch64 "-march=armv8.3-a"}
+        )
+        $CC "''${cflags[@]}" -c src/static.c -o static.o
+        $CC "''${cflags[@]}" -E -dM -x c src/static.c > macros.txt
+        ${pkgs.lib.concatMapStrings expectMacro (mimallocDefines ++ [ { name = "MI_PADDING"; value = "1"; } ])}
         $AR cqD libmimalloc.a static.o
         runHook postBuild
       '';
