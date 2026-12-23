@@ -143,7 +143,7 @@ impl SkipReason {
     /// What the skip cost the catalog, for a reason that has one effect. One arm per variant and no
     /// wildcard: a new variant must choose. [`Self::MalformedEntity`] has none: the same code names
     /// a dataset's urn, which leaves the dataset out, and one field's path, which does not, so
-    /// [`Skip::stating`] declares it where the skip is raised.
+    /// `Skip::stating` declares it where the skip is raised.
     #[must_use]
     pub const fn effect(&self) -> Option<SkipEffect> {
         match self {
@@ -348,6 +348,7 @@ impl Skip {
 
     /// Declares the effect of a skip whose reason has none of its own, as
     /// [`SkipReason::MalformedEntity`] does. A reason with an effect keeps it.
+    #[cfg(feature = "http")]
     #[must_use]
     pub(crate) const fn stating(mut self, effect: SkipEffect) -> Self {
         if self.effect.is_none() {
