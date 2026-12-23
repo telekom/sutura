@@ -103,8 +103,8 @@ pub(crate) fn bound_load(connection: &oracledb::Connection, subject: &str) -> Re
 /// `stream operation failed` wraps, say - which `DriverError`'s `Display` leaves to `source()`
 /// and a one-line message therefore loses.
 fn detail(driver: &DriverError) -> String {
-    let mut text = driver.0.to_string();
-    let mut nested = std::error::Error::source(&driver.0);
+    let mut text = driver.driver().to_string();
+    let mut nested = std::error::Error::source(driver.driver());
     while let Some(cause) = nested {
         text.push_str(": ");
         text.push_str(&cause.to_string());

@@ -1006,6 +1006,7 @@
                   profile = "ci";
                   features = [ "oracle" "tls" "distributed" ];
                 };
+                # 23.26.3, one release behind the `oracle` compose service: the new image needs its own `hash`, which only a pull gives.
                 oracleImage = pkgs.dockerTools.pullImage {
                   imageName = "gvenzl/oracle-free";
                   imageDigest = "sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77";

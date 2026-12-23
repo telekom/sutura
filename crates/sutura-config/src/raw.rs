@@ -145,6 +145,10 @@ pub(crate) struct RawSource {
     /// `crate::sources::workload_identity::InboundTokenAtPool`.
     #[serde(default)]
     pub(crate) inbound_token_at_pool: Option<String>,
+    /// How an impersonating `oracle` source opens each question's session - see
+    /// `crate::sources::caller_session`.
+    #[serde(default)]
+    pub(crate) caller_session: Option<String>,
     /// The operator's reason for letting a `clickhouse` source's lookup leg be read in hash
     /// buckets - see `sutura_domain::source::HashBucketsDeclared`.
     #[serde(default)]

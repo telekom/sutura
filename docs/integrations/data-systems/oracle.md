@@ -1,6 +1,6 @@
 ---
 title: Oracle
-description: Answer questions over an Oracle Database as one declared user. Running as each caller with their own token is built and not verified.
+description: Answer questions over an Oracle Database as one declared user. Running as each caller, with their own token or end-user security context, is built and not verified.
 ---
 
 # Oracle
@@ -15,34 +15,40 @@ source kind is `oracle`. The adapter is built with the `oracle` feature.
   the supported posture, `shared-service-user`.
 
 `impersonation-at-source` is built and not verified, so it is not supported yet (see
-[Identity](#identity)). It is for an Oracle Database that accepts OAuth 2.0 access tokens, where
-each caller has their own database user and each query must run with the permissions of that user.
-Oracle Database 19.18 or later (not 21c) accepts these tokens.
+[Identity](#identity)). It has two forms:
+
+- `caller_session: own-login`, for an Oracle Database that accepts OAuth 2.0 access tokens, where
+  each caller has their own database user and each query must run with the permissions of that
+  user. Oracle Database 19.18 or later (not 21c) accepts these tokens.
+- `caller_session: end-user-context`, for an Oracle AI Database with Deep Data Security, where the
+  data grants decide what each caller may read on a table under `USE DATA GRANTS ONLY`, and callers
+  have no database user of their own. On other tables the privileges of `user` also apply.
 
 ## Settings
 
 The entry reads the [settings that every data system has](../../integrations.md#data-system-settings)
 and these keys:
 
-| Key                                             | Type          | Default          | Meaning                                                                                                                                                                                  |
-| ----------------------------------------------- | ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host`                                          | string        | required         | The listener host: a valid DNS name or an IP address. In `verified` mode, the TLS handshake verifies this name                                                                           |
-| `port`                                          | integer       | required         | The listener port, often `2484` for TLS or `1521` for native encryption                                                                                                                  |
-| `service_name`                                  | string        | required         | The service name: letters, digits, `_` and `.`                                                                                                                                           |
-| `user`                                          | string        | required         | The user that sutura connects as                                                                                                                                                         |
-| `password_file`                                 | absolute path | required         | A file that holds the password. sutura reads it at startup                                                                                                                               |
-| `transport_mode`                                | string        | required         | `verified` or the explicit weaker `native-encryption` mode below. `plaintext` and `mutual` are refused                                                                                   |
-| `transport_anchors`                             | absolute path | for `verified`   | A PEM bundle. Its certificates are the only ones the server is verified against. `system` is refused; anchors are refused for native encryption                                          |
-| `native_encryption_acknowledged_because`        | string        | none             | Required, nonblank reason for `native-encryption`; refused for other modes                                                                                                               |
-| `legacy_password_verifier`                      | boolean       | `false`          | Explicitly permits 10G and 11G password logins, only over `verified` or `native-encryption`                                                                                              |
-| `legacy_password_verifier_acknowledged_because` | string        | none             | Required, nonblank reason when the legacy switch is `true`; refused otherwise                                                                                                            |
-| `split`                                         | string        | none             | `flashback`: opts the source's lookup legs into a split at one snapshot; sutura checks the flashback privileges at startup. Refused on `impersonation-at-source`                         |
-| `delegation`                                    | list          | none             | For `impersonation-at-source`, required: the hops that exchange the caller's token, in order. Must not be present without a value                                                        |
-| `delegation[].token_endpoint`                   | URL           | required         | The token endpoint of the identity provider for this hop                                                                                                                                 |
-| `delegation[].client_id`                        | string        | required         | The client ID that sutura uses at this identity provider                                                                                                                                 |
-| `delegation[].client_secret_file`               | absolute path | required         | A file that holds the client secret. sutura reads it at startup                                                                                                                          |
-| `delegation[].grant`                            | string        | `token-exchange` | `token-exchange` (RFC 8693), `on-behalf-of` (Microsoft Entra ID), or `broker-token` (Keycloak sends back the token of an external identity provider). The last hop is not `broker-token` |
-| `delegation[].audience`                         | string        | required         | The audience that the token from this hop must carry. With `on-behalf-of`, sutura asks for the scope `<audience>/.default`.                                                              |
+| Key                                             | Type          | Default          | Meaning                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host`                                          | string        | required         | The listener host: a valid DNS name or an IP address. In `verified` mode, the TLS handshake verifies this name                                                                                                                                                       |
+| `port`                                          | integer       | required         | The listener port, often `2484` for TLS or `1521` for native encryption                                                                                                                                                                                              |
+| `service_name`                                  | string        | required         | The service name: letters, digits, `_` and `.`                                                                                                                                                                                                                       |
+| `user`                                          | string        | required         | The user that sutura connects as                                                                                                                                                                                                                                     |
+| `password_file`                                 | absolute path | required         | A file that holds the password. sutura reads it at startup                                                                                                                                                                                                           |
+| `transport_mode`                                | string        | required         | `verified` or the explicit weaker `native-encryption` mode below. `plaintext` and `mutual` are refused                                                                                                                                                               |
+| `transport_anchors`                             | absolute path | for `verified`   | A PEM bundle. Its certificates are the only ones the server is verified against. `system` is refused; anchors are refused for native encryption                                                                                                                      |
+| `native_encryption_acknowledged_because`        | string        | none             | Required, nonblank reason for `native-encryption`; refused for other modes                                                                                                                                                                                           |
+| `legacy_password_verifier`                      | boolean       | `false`          | Explicitly permits 10G and 11G password logins, only over `verified` or `native-encryption`                                                                                                                                                                          |
+| `legacy_password_verifier_acknowledged_because` | string        | none             | Required, nonblank reason when the legacy switch is `true`; refused otherwise                                                                                                                                                                                        |
+| `split`                                         | string        | none             | `flashback`: opts the source's lookup legs into a split at one snapshot; sutura checks the flashback privileges at startup. Refused on `impersonation-at-source`                                                                                                     |
+| `caller_session`                                | string        | `own-login`      | For `impersonation-at-source`: `own-login` sends the token from `delegation` as the login of each query's session; `end-user-context` logs each session in as `user` and sends that token as its end-user security context. Not allowed on any other posture or kind |
+| `delegation`                                    | list          | none             | For `impersonation-at-source`, required: the hops that exchange the caller's token, in order. Must not be present without a value                                                                                                                                    |
+| `delegation[].token_endpoint`                   | URL           | required         | The token endpoint of the identity provider for this hop                                                                                                                                                                                                             |
+| `delegation[].client_id`                        | string        | required         | The client ID that sutura uses at this identity provider                                                                                                                                                                                                             |
+| `delegation[].client_secret_file`               | absolute path | required         | A file that holds the client secret. sutura reads it at startup                                                                                                                                                                                                      |
+| `delegation[].grant`                            | string        | `token-exchange` | `token-exchange` (RFC 8693), `on-behalf-of` (Microsoft Entra ID), or `broker-token` (Keycloak sends back the token of an external identity provider). The last hop is not `broker-token`                                                                             |
+| `delegation[].audience`                         | string        | required         | The audience that the token from this hop must carry. With `on-behalf-of`, sutura asks for the scope `<audience>/.default`.                                                                                                                                          |
 
 A serving deployment does not start when a source with `split: flashback` is its only source, or
 when no `server.nodes` peer lists the source in its `sources`. A reading worker does not start when
@@ -278,3 +284,68 @@ query ends.
 
 The database can also map the tokens of many callers to one shared schema. The query then runs with
 the shared schema's grants plus the global roles that the database maps from the caller's token.
+
+### Each caller's end-user security context
+
+!!! warning "Built, not verified"
+
+    No run has shown an Oracle database accepting the token or applying a data grant to it. A fake
+    listener records what the driver sends, and nothing about what a database does with it. The
+    `oracle-tier` job configures no identity provider. Until a run shows it, this form is not
+    supported.
+
+With `caller_session: end-user-context`, sutura opens a session for each query as `user` and
+attaches the token from the last hop as the session's end-user security context, both as the
+end-user token and as the database-access token. sutura closes the session when the query ends, so
+no session carries the context of two callers. Scope and `Drop` close the session. No test checks
+this, because the fake listener closes every session itself. No caller's query runs on the
+connection that sutura opens at startup.
+
+- The database must trust the issuer of the token. Oracle's Deep Data Security guide names
+  these identity providers:
+
+  | Identity provider                               | `IDENTITY_PROVIDER_TYPE` | Settings in the database                                                                                      |
+  | ----------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+  | Microsoft Entra ID                              | `AZURE_AD`               | `IDENTITY_PROVIDER_CONFIG` with `application_id_uri`, `tenant_id` and `app_id`                                |
+  | OCI IAM                                         | `OCI_IAM`                | `IDENTITY_PROVIDER_OAUTH_CONFIG` with `app_id` and `domain_url`, and the credential `OCI_IAM_DOMAIN_DB_CRED$` |
+  | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
+
+- The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. In run 51036029746 (job
+  `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`; the job is red
+  because the earlier check of the script exited 1 on purpose) the
+  `oracle-tier` image `gvenzl/oracle-free:23.26.4-faststart` accepted
+  `ALTER SYSTEM SET identity_provider_type = OAUTH2`. That shows only that the parameter takes the
+  value. No venue configures an issuer, and no run shows the database validating a token.
+  `nix/oracle-tier-tcps.sh` runs the statement on every start of the tier and fails the tier if the image stops
+  accepting it. It then sends `ALTER SYSTEM SET identity_provider_type = NONE SCOPE = MEMORY`, which
+  changes the running instance only, and does not check that this succeeds.
+- The job `multi-node-oracle` pins 23.26.3 (`flake.nix`). On that image the job of
+  `github.com/telekom/sutura/actions/runs/50904759928` printed
+  `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
+  for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`.
+- The Keycloak cell `a_keycloak_subjects_token_is_not_refused_as_an_end_user_context`
+  (`crates/sutura-exec-oracle/src/tests/keycloak.rs`) is declared and does not run. It is
+  `#[ignore]`d, and neither `oracle-acceptance` filter (`nix/oracle-native.just`, `flake.nix`)
+  selects it: they select `acceptance::` and `oracle_provisioned::`, and the cell is in `tests::`. It reads a Keycloak token from `SUTURA_ORACLE_KEYCLOAK_TOKEN`, and no venue mints one.
+  It loads no data, so a green run would show only that the database did not refuse the token. No
+  cell shows a token of a foreign issuer refused. The remaining work is tracked in #2317.
+- No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. sutura has no
+  provider-specific path, and the `oracle-tier` job configures no identity provider.
+- sutura sends the same payload for every identity provider. The `delegation` hops make the token:
+  `grant: on-behalf-of` for Entra ID, as in the example above. No cell here shows that an OCI IAM
+  domain accepts a `token-exchange` hop.
+- The last hop's audience is the audience that the database's identity provider settings name.
+- sutura has no setting that names the issuer, so it cannot refuse an issuer that the database does
+  not trust at start. The one live run that sent a token to a database with no identity provider
+  (job `oracle-tier` of `github.com/telekom/sutura/actions/runs/40092861379`) saw the connection close after about 30
+  seconds: `connection has been closed`, with no Oracle error number.
+- Name each table that the source reads in `SET USE DATA GRANTS ONLY ON <table>`. The guide says
+  the database applies data grants on top of ordinary privileges, so without this statement the
+  ordinary privileges of `user` still let a query read the table. The provenance record says
+  `impersonation-at-source` either way, and sutura does not check the setting.
+- `user` needs `CREATE SESSION` and `CREATE END USER SECURITY CONTEXT`.
+- The guide says the database reads the roles of the caller from the role claims of the token. sutura
+  sends no data roles and no attributes.
+- The guide does not say whether one token may fill both fields of the payload.
+- sutura does not start when the database does not offer end-user security contexts, or when the
+  source is not `transport_mode: verified`.
