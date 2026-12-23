@@ -50,6 +50,7 @@ mod jscpd;
 mod line_endings;
 mod markdown;
 mod max_lines;
+mod mimalloc_defines;
 mod newtype_leaks;
 mod nix_platform;
 mod one_bound;

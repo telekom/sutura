@@ -70,7 +70,7 @@ SPDX-FileCopyrightText = "the sutura authors"
 SPDX-License-Identifier = "Apache-2.0"
 
 # The vendored allocator wrapper: the two Rust crates around mimalloc. `VENDOR.md` records the
-# upstream, the commit, the date and the six local changes; this records the licence in the form a
+# upstream, the commit, the date and the five local changes; this records the licence in the form a
 # tool reads. MIT, and the copyright line is upstream's own from `LICENSE.txt`, not a guess.
 [[annotations]]
 path = "vendor/mimalloc_rust/**"
@@ -85,6 +85,14 @@ path = "vendor/mimalloc_rust/libmimalloc-sys/c_src/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2018-2025 Microsoft Corporation, Daan Leijen"
 SPDX-License-Identifier = "MIT"
+
+# AFTER the two blocks above, deliberately: `posture.rs` is written here, not copied from upstream,
+# so it carries this repository's licence rather than the wrapper's.
+[[annotations]]
+path = "vendor/mimalloc_rust/libmimalloc-sys/posture.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "the sutura authors"
+SPDX-License-Identifier = "Apache-2.0"
 
 # The vendored Oracle driver. `VENDOR.md` records the upstream commit, the subset and the local
 # patches. Dual-licensed upstream; the copyright line is upstream's own from `LICENSE.txt`.

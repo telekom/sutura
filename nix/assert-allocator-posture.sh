@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# ASSERT that a linked `sutura` reports the allocator posture it was built with.
+#
+# `MIMALLOC_VERBOSE=1` makes mimalloc print its compile-time configuration to stderr when it
+# starts. Two of the lines are the posture `.cargo/config.toml` asks for:
+#
+#   secure level: 4                  from MI_SECURE=4
+#   guarded mode: enabled, rate=0    from MI_GUARDED=1 and MI_DEFAULT_GUARDED_SAMPLE_RATE=0
+#
+# That is the one place the real archive is read back, on the link path the release uses. Secure
+# environment mode accepts `MIMALLOC_VERBOSE` and ignores the other `MIMALLOC_*` variables, so the
+# variable cannot change what is printed.
+#
+# WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line only ever says `none` or
+# `enabled` (`src/util/options.c`), so byte-precise checking never prints. That define is held by
+# `cargo xtask check-mimalloc-defines` (the one list) and by `nix/mimalloc.nix`, which preprocesses
+# its own flags and refuses to build an archive that does not see it. And a triple whose CPU is not
+# this runner's is not run: the script says so and passes, because a green there would otherwise
+# read as a run. It then rests on the archive derivation's assertion alone.
+#
+# Usage: assert-allocator-posture.sh <rust-triple> <path-to-sutura>
+set -euo pipefail
+
+# The verdict over mimalloc's output, on stdin. Separate so the self-check below can drive it.
+posture_verdict() {
+  local out
+  out="$(cat)"
+  local missing=0 want
+  for want in 'secure level: 4$' 'guarded mode: enabled, rate=0$'; do
+    if ! grep -Eq -- "$want" <<<"$out"; then
+      echo "missing: ${want%\$}"
+      missing=1
+    fi
+  done
+  return "$missing"
+}
+
+# A verdict nobody has seen refuse is not known to work: it must pass the real lines and refuse a
+# weaker build before it is allowed to judge a binary.
+printf 'secure level: 4\nguarded mode: enabled, rate=0\n' | posture_verdict >/dev/null \
+  || { echo "::error::posture_verdict refuses the lines a correct build prints"; exit 1; }
+for weaker in 'secure level: 3\nguarded mode: enabled, rate=0\n' \
+              'secure level: 4\n' \
+              'secure level: 4\nguarded mode: enabled, rate=100\n'; do
+  if printf '%b' "$weaker" | posture_verdict >/dev/null; then
+    echo "::error::posture_verdict accepts a weaker build: ${weaker}"
+    exit 1
+  fi
+done
+
+triple="${1:?usage: assert-allocator-posture.sh <rust-triple> <path>}"
+path="${2:?usage: assert-allocator-posture.sh <rust-triple> <path>}"
+
+case "$triple" in
+  x86_64-unknown-linux-*) arch=x86_64 ;;
+  aarch64-unknown-linux-*) arch=aarch64 ;;
+  # FAIL CLOSED, as `nix/assert-linked.sh` does: a triple with no stated CPU is not a pass.
+  *)
+    echo "::error::${triple}: nix/assert-allocator-posture.sh has no expectation for this triple. The allocator links on Linux only; add the triple here if that changed."
+    exit 1
+    ;;
+esac
+
+if [ ! -x "$path" ]; then
+  echo "::error::${triple}: ${path} is not an executable file, so no linked binary was read."
+  exit 1
+fi
+
+if [ "$(uname -m)" != "$arch" ]; then
+  echo "::notice::${triple}: NOT RUN - this runner is $(uname -m), so the linked binary's allocator output was not read. The archive derivation's own assertion over the defines is the only check for this triple here."
+  exit 0
+fi
+
+# `--version` returns before any command does work, so nothing else needs configuring.
+output="$(MIMALLOC_VERBOSE=1 "$path" --version 2>&1)" || {
+  echo "::error::${triple}: ${path} --version failed, so the allocator output was not read:"
+  echo "$output"
+  exit 1
+}
+echo "$output"
+if ! missing="$(posture_verdict <<<"$output")"; then
+  echo "::error::${triple}: ${path} does not report the posture .cargo/config.toml asks for (${missing//$'\n'/; }). The allocator was built without it, or reports it differently."
+  exit 1
+fi
+echo "::notice::${triple}: ${path} reports secure level 4 and guarded mode enabled with rate 0. MI_PADDING_CHECK_BYTES is not shown by this output."

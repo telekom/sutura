@@ -2,6 +2,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod posture;
+
 fn main() {
     let mut build = cc::Build::new();
 
@@ -19,6 +21,19 @@ fn main() {
     // Make the include directory available to consumers via the `DEP_MIMALLOC_INCLUDE_DIR`
     // environment variable.
     println!("cargo:INCLUDE_DIR={include_dir}");
+
+    // ---- LOCAL CHANGE (sutura). The allocator's defines come from `MIMALLOC_DEFINES`, and only from there. ----
+    //
+    // `.cargo/config.toml` owns the list (`[env]`, `force = true`) and `nix/mimalloc.nix` reads the
+    // same entry, so the two build paths cannot disagree. This is upstream 3.7.3's own variable and
+    // parse rule; what is added is the refusal. A `secure` build whose list is absent or weaker than
+    // `posture::POSTURE` stops here, ahead of the prebuilt-archive branch, instead of compiling a
+    // weaker allocator. `cargo xtask check-mimalloc-defines` holds that no define is written in
+    // this file.
+    println!("cargo:rerun-if-env-changed=MIMALLOC_DEFINES");
+    let secure = env::var_os("CARGO_FEATURE_SECURE").is_some();
+    let defines = posture::resolve(env::var("MIMALLOC_DEFINES").ok().as_deref(), secure)
+        .unwrap_or_else(|error| panic!("libmimalloc-sys: {error}"));
 
     // ---- LOCAL CHANGE (sutura). Prefer a prebuilt static archive when one is offered. ----
     //
@@ -90,34 +105,8 @@ fn main() {
         }
     }
 
-    if env::var_os("CARGO_FEATURE_SECURE").is_some() {
-        build.define("MI_SECURE", "4");
-        // ---- LOCAL CHANGE (sutura). Guarded mode: compiled in, dormant by default. ----
-        //
-        // Must match `nix/mimalloc.nix`'s `cc` invocation exactly, or the two link paths
-        // disagree on allocator security behaviour - `VENDOR.md`'s version-drift hazard,
-        // extended to compile-time posture. `MI_GUARDED` overrides its own gate in
-        // `include/mimalloc/config.h:106-107` (`MI_DEBUG && !defined(NDEBUG)`, which this
-        // release build never satisfies): with no active guard page, upstream's guarded mode costs
-        // close to nothing next to plain release mode, so it ships compiled in rather than
-        // as a separate build. `MI_DEFAULT_GUARDED_SAMPLE_RATE=0` is written explicitly even
-        // though it is upstream's own current default, so a future upstream flip cannot
-        // silently arm guard pages in a binary that never asked for them. Upstream secure
-        // environment mode ignores `MIMALLOC_GUARDED_SAMPLE_RATE`; keep that restriction.
-        // `MIMALLOC_VERBOSE=1` still reports the allocator's effective options.
-        build.define("MI_GUARDED", "1");
-        build.define("MI_DEFAULT_GUARDED_SAMPLE_RATE", "0");
-        // ---- LOCAL CHANGE (sutura). Byte-precise overflow check, restored under MI_SECURE=4. ----
-        //
-        // Must match `nix/mimalloc.nix`'s `cc` invocation exactly, for the reason its own
-        // comment gives: 3.5.0 redefined `MI_SECURE=4` to mean level 3 and moved
-        // byte-precise buffer-overflow checking to level 5, so without this define
-        // `include/mimalloc/config.h:132-133`'s auto-enable (`MI_SECURE>=5 || MI_DEBUG>=1`)
-        // never fires under the level we build at, and padding checks on free are coarser than
-        // the `MI_SECURE=4` line implies. Placed in this block, not unconditionally, because
-        // it compensates for what `MI_SECURE` means here - defining it with `MI_SECURE`
-        // unset would enable a check that has nothing to be byte-precise about.
-        build.define("MI_PADDING_CHECK_BYTES", "1");
+    for define in &defines {
+        build.define(define.name(), define.value());
     }
 
     if target_os == "windows" && env::var_os("CARGO_FEATURE_WIN_DIRECT_TLS").is_some() {

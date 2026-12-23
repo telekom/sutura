@@ -6,8 +6,8 @@
 
 use crate::registry::{Edit, Falsifier, Kind, Paired, Reads, Task};
 use crate::{
-    arrow_major, check_lock_coverage, default_feature_tests, default_features, feature_remedies, nix_platform, pins, shipped,
-    unused_deps, vendor_count, warm_start,
+    arrow_major, check_lock_coverage, default_feature_tests, default_features, feature_remedies, mimalloc_defines, nix_platform,
+    pins, shipped, unused_deps, vendor_count, warm_start,
 };
 
 /// `decide`'s own rule: the consumer builds into a directory the warmer never fills. The inputs
@@ -155,6 +155,34 @@ pub(crate) const TASKS: &[Task] = &[
             paired: None,
         },
         run: vendor_count::run,
+    },
+    Task {
+        // Beside `check-vendor-count`: one declaration, read as text, and the files that had to
+        // spell it a second time. `Reads::Code` - `.cargo/config.toml`, a `.nix` file and a build
+        // script; none sits under `docs/`. The seed weakens ONE value and carries clean readers, so
+        // the own-rule finding is the only one standing between this tree and a clean bill.
+        name: "check-mimalloc-defines",
+        description: "the allocator's security defines are one forced list in .cargo/config.toml that the build script and nix read, and none is written a second time",
+        kind: Kind::Hygiene(Reads::Code),
+        falsifier: Falsifier {
+            seeds: &[
+                (
+                    ".cargo/config.toml",
+                    "[env]\nMIMALLOC_DEFINES = { value = \"MI_SECURE=4 MI_GUARDED=0 MI_DEFAULT_GUARDED_SAMPLE_RATE=0 MI_PADDING_CHECK_BYTES=1\", force = true }\n",
+                ),
+                (
+                    "nix/mimalloc.nix",
+                    "list = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;\n",
+                ),
+                (
+                    "vendor/mimalloc_rust/libmimalloc-sys/build.rs",
+                    "let d = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n",
+                ),
+            ],
+            in_scope: Some(".cargo/config.toml"),
+            paired: None,
+        },
+        run: mimalloc_defines::run,
     },
     Task {
         // Beside `check-shared-client` because it is the same shape again: one declaration, read

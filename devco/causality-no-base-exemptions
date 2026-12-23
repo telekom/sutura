@@ -1063,3 +1063,5 @@ the_text_lists_each_effect_after_the_reasons # the mcp and cli cells name SkipEf
 the_json_carries_the_effect_tally_and_the_effect_of_each_offender # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
 a_status_that_states_no_effect_renders_none # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
 the_code_of_every_effect_is_the_name_serde_writes # its module is declared in skip_effect.rs, itself declared by pinned.rs (a changed production file), which the base run reverts, so it is not compiled there
+an_unset_list_is_refused_for_a_secure_build # xtask/src/mimalloc_defines.rs is a new module declared in xtask/src/main.rs, which the base run reverts, so the module is not compiled there
+an_unset_list_asks_nothing_of_a_build_that_is_not_secure # same module, same reason: declared in the main.rs the base run reverts

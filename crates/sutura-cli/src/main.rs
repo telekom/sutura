@@ -70,9 +70,9 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// cannot drift on a patch release, so it is the only number safe to hold by recall.
 ///
 /// `guarded` names the compile-time posture next to `secure`: guard-page sampling is compiled
-/// in and dormant (`nix/mimalloc.nix` and `build.rs` both carry `MI_GUARDED=1` with an explicit
-/// zero default rate). Secure environment mode remains enabled; this string does not claim
-/// sampling is armed, only that the capability shipped.
+/// in and dormant (`.cargo/config.toml`'s `MIMALLOC_DEFINES`, which both build paths read, carries
+/// `MI_GUARDED=1` with an explicit zero default rate). Secure environment mode remains
+/// enabled; this string does not claim sampling is armed, only that the capability shipped.
 const ALLOCATOR_NAME: &str = if cfg!(target_os = "linux") {
     "mimalloc 3.x (secure, guarded)"
 } else {
