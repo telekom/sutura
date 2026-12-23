@@ -134,7 +134,9 @@ offered to an agent as something to attempt, scope held or not.
 `dataset_degraded`, `other_element_left_out` or `other_element_degraded`. A `SkippedElement` may
 carry the `effect` of its own skip. The adapter states the effect where it skips: in
 `sutura-catalog-datahub`, `SkipReason::effect` is one `match` with no wildcard arm, so a new reason
-must choose. The key is new on every surface that renders `counts`; no existing key changes, and
+must choose, except `malformed_entity`: each site that raises it must call `Skip::stating`. Nothing
+in the compiler or a gate forces that, and a site that forgets reports `effect: null` and is left
+out of `effects`. The key is new on every surface that renders `counts`; no existing key changes, and
 `sutura_catalog_skips_total` is unchanged. `merge` sums `effects` as it sums `counts`. A producer
 that states no effect adds none, so a merged `effects` can sum to less than `total`:
 `sutura-catalog-entropy` states none. The `per_catalog` entries of a mixed deployment carry no

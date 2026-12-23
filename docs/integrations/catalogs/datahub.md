@@ -235,8 +235,10 @@ catalog and keeps, for each reason, up to the larger of 20 and the highest `offe
 of the merged catalogs. A scoped-out dataset (`out_of_scope`) is counted and never kept as an
 example, so no `+N more` marker names it.
 
-**What a skip costs.** Each skip carries an `effect`, stated by the code that raises it. A
-dataset left out is a different loss from a description dropped from a dataset that still loads, so
+**What a skip costs.** `SkipReason::effect` states the `effect` of every reason but
+`malformed_entity`; the code that raises that one states it with `Skip::stating`. A new
+`malformed_entity` site must call `stating`: nothing in the compiler or a gate forces it, and a site
+that forgets reports `effect: null` and is left out of `effects`. A dataset left out is a different loss from a description dropped from a dataset that still loads, so
 the status returns a skip count for each effect as `effects`, beside `counts`. The `catalog-status`
 JSON, `GET /v1/catalog/status`, its `/detail` route and `describe_catalog_status` carry it, and each
 offender in the JSON of `catalog-status` and `/detail` names its own `effect`. An effect with no
@@ -251,8 +253,10 @@ lists, is not in it. A catalog kind that states no effect, such as `entropy`, ad
 | `other_element_left_out` | A relationship or a metric is not served.                                     |
 | `other_element_degraded` | A dimension or the description of a metric is dropped.                        |
 
-If the dataset or metric is left out later, that is one more skip under its own reason; the
-`*_degraded` skips stay `*_degraded`. The text of `catalog-status` lists the effects as
+A `*_degraded` skip is raised before the code decides whether its dataset or metric is kept. If it
+is left out later, that is one more skip under its own reason, and the `*_degraded` skips stay
+`*_degraded`: one left-out dataset can count once as `dataset_left_out` and once for each
+`dataset_degraded` skip raised before it. The text of `catalog-status` lists the effects as
 `effect <name>: <n>` lines after the reason lines, with the same indent.
 
 | Reason                                                                                                                                     | `effect`                 |
@@ -264,7 +268,9 @@ If the dataset or metric is left out later, that is one more skip under its own 
 | `invalid_dimension`, `invalid_metric_description`                                                                                          | `other_element_degraded` |
 | `malformed_entity`: the urn or the `fields` list of a dataset                                                                              | `dataset_left_out`       |
 | `malformed_entity`: one field of a dataset with no path, a lineage or sibling link                                                         | `dataset_degraded`       |
-| `malformed_entity`: a relationship or a metric                                                                                             | `other_element_left_out` |
+| `malformed_entity`: a relationship or a metric, or a `semanticModel` entity with no `semanticModelInfo.value`                              | `other_element_left_out` |
+
+A `semanticModel` entity can hold no relationship or many, and its one skip stands for all of them.
 
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.

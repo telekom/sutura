@@ -5,8 +5,11 @@
 
 /// What one skip cost the catalog.
 ///
-/// A dataset is one source entity that becomes one model. In `sutura-catalog-datahub` every skip
-/// states an effect; [`super::SkippedElement::new`] states none.
+/// A dataset is one source entity that becomes one model. [`super::SkippedElement::new`] states no
+/// effect. In `sutura-catalog-datahub`, `SkipReason::effect` states one for every reason but
+/// `malformed_entity`, and each site that raises that one must call `Skip::stating`. Nothing in the
+/// compiler or a gate forces it: a site that forgets reports `effect: null` and is left out of
+/// `effects`.
 ///
 /// A `*_degraded` skip is raised before the code decides whether its dataset or metric is kept. If
 /// the dataset or metric is left out later, that is one more skip under its own reason; these skips
@@ -36,3 +39,6 @@ impl SkipEffect {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

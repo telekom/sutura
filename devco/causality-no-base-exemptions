@@ -1051,9 +1051,9 @@ the_production_pass_names_no_target_that_builds_dev_dependencies # production_te
 a_label_refusal_excludes_the_metrics_it_names # its module is declared in catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
 the_counts_body_carries_the_effect_tally # its module is declared in wire/catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
 the_detail_body_carries_the_tally_and_each_offenders_effect # its module is declared in wire/catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
-a_clean_status_has_an_empty_effects_object # their modules are declared in wire/catalog.rs and wire/status.rs (changed production files), which the base run reverts, so the modules are not compiled there
-the_structured_answer_carries_the_effect_tally # its module is declared in wire/status.rs (a changed production file), which the base run reverts, so the module is not compiled there
-the_text_lists_each_effect_after_the_reasons # their modules are declared in wire/status.rs and catalog_status.rs (changed production files), which the base run reverts, so the modules are not compiled there
-the_json_carries_the_effect_tally_and_the_effect_of_each_offender # its module is declared in catalog_status.rs (a changed production file), which the base run reverts, so the module is not compiled there
-a_status_that_states_no_effect_renders_none # its module is declared in catalog_status.rs (a changed production file), which the base run reverts, so the module is not compiled there
-a_status_with_skips_states_no_effects # its module is declared in report.rs (a changed production file), which the base run reverts, so the module is not compiled there
+a_clean_status_has_an_empty_effects_object # the http cell's module is declared in wire/catalog.rs (a changed production file), which the base run reverts, so it is not compiled there; the mcp cell names SkipEffect, new in sutura-domain, so sutura-mcp does not compile there
+the_structured_answer_carries_the_effect_tally # its cell names SkipEffect, new in sutura-domain, so sutura-mcp does not compile at base
+the_text_lists_each_effect_after_the_reasons # the mcp and cli cells name SkipEffect, new in sutura-domain, so sutura-mcp and sutura-cli do not compile at base
+the_json_carries_the_effect_tally_and_the_effect_of_each_offender # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
+a_status_that_states_no_effect_renders_none # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
+the_code_of_every_effect_is_the_name_serde_writes # its module is declared in skip_effect.rs, itself declared by pinned.rs (a changed production file), which the base run reverts, so it is not compiled there
