@@ -87,7 +87,7 @@
 //!   cell is not evidence, so a variant whose only reach sits in one fails on the variant.
 //! * **The corpus is the workspace's MEMBERS**, off the root manifest's `[workspace] members`,
 //!   the authority `crate::fmt` already uses for the neighbouring reason. Measured on merged
-//!   `main`: a variant whose only reach was `vendor/mimalloc_rust/src/lib.rs:73` passed at exit
+//!   `main`: a variant whose only reach was in a vendored crate's `src/lib.rs` passed at exit
 //!   0, where that crate is `[workspace] exclude`d and `cargo nextest run --workspace` never
 //!   compiles it. What this costs: a member declared by a glob is a refusal rather than a guess,
 //!   and a member the scan reaches no file of is a refusal rather than a smaller number.

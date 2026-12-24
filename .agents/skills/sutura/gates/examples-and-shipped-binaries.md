@@ -32,7 +32,7 @@ How each of these answered `ok` over a tree it had not read, and what closed it.
   `#[test]` left the `#[ignore = ".."]` line one line above itself and a path named in the ignore's
   own REASON STRING counted as a reach from a running test. (2) "A run here" has a **scope**, and it
   is `[workspace] members`: vendored source that `[workspace] exclude` keeps out of every venue still
-  carries `#[test]`s, and a variant whose only reach was `vendor/mimalloc_rust/src/lib.rs` passed.
+  carries `#[test]`s, and a variant whose only reach was in a vendored crate's `src/lib.rs` passed.
   (3) A run-deciding attribute the scan cannot evaluate - any `#[cfg(..)]` but the exact
   `#[cfg(test)]`, any `#[cfg_attr(..)]` - read as running. **And the obvious remedy for (3) is
   wrong:** routing it to the gate's existing fail-closed *unresolvable* arm turns the gate RED on the

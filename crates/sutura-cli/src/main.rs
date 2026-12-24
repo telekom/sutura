@@ -41,9 +41,10 @@
 // `mi_cflags_static` whenever `MI_LIBC_MUSL` is set) is for a static archive linked into a
 // shared object that is later `dlopen`ed, where an initial-exec TLS block cannot be allocated
 // at load time. What we ship is a fully static executable with no dynamic loader in the image
-// at all, so initial-exec is both correct and the cheaper access sequence - and it is what
-// `libmimalloc-sys`' build script already picks when the feature is off. Turning the feature
-// on here would buy a slower fast path to solve a problem this artifact cannot have.
+// at all, so initial-exec is both correct and the cheaper access sequence. `libmimalloc-sys`'
+// build script picks it when the feature is off, except for a musl target, where it picks
+// `local-dynamic`; `nix/mimalloc.nix` puts `initial-exec` back for the musl triples. Turning the
+// feature on here would buy a slower fast path to solve a problem this artifact cannot have.
 //
 // NO `unsafe`, AND NO LINT ESCAPE HERE. `#[global_allocator]` on a static is a safe attribute -
 // the `unsafe impl GlobalAlloc` lives inside the mimalloc crate - so this compiles as-is under
@@ -62,8 +63,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// what was compiled in.
 ///
 /// THE MAJOR SERIES, NOT THE PATCH LEVEL. The version lives in two places already
-/// (`VENDOR.md`'s drift-hazard paragraph: `nix/mimalloc.nix`'s `mimallocVersion` and the
-/// vendored `c_src` tree) and nothing compares either of those against a string here. Writing
+/// (the root `Cargo.toml`'s `mimalloc` pin and the C inside the `libmimalloc-sys` crate it
+/// resolves) and nothing compares either of those against a string here. Writing
 /// `3.5.3` would be a third copy that goes stale on the next patch bump with nothing to notice -
 /// which is exactly how this line came to say `2.x` while shipping 3.5.0 through 3.5.3. `3.x`
 /// cannot drift on a patch release, so it is the only number safe to hold by recall.
@@ -829,7 +830,7 @@ mod tests {
     /// The allocator this crate LINKS on Linux is the major series `doctor` REPORTS. `ALLOCATOR`
     /// and `ALLOCATOR_NAME` are two constants naming the same fact, so nothing but this test
     /// compares them - which is how `ALLOCATOR_NAME` said `2.x` while every Linux build had
-    /// linked v3 since `VENDOR.md`'s first mimalloc entry.
+    /// linked v3 since the allocator moved to v3.
     ///
     /// Linux-only, same as the constant: on any other host `ALLOCATOR_NAME` is `"system"` and
     /// this crate does not link mimalloc at all, so there is nothing here to assert.

@@ -62,11 +62,11 @@
 //! # Which packages belong in it, and why `source` is not the test
 //!
 //! **A `source` entry in `Cargo.lock` means "from a registry or a git remote". It does not mean
-//! "third-party", and the first version of this module used it as if it did.** `mimalloc` and
-//! `libmimalloc-sys` are vendored under `vendor/` and declared as PATH dependencies, so they have
-//! no `source` - and `sutura-cli` LINKS `mimalloc` on Linux. Filtering on `source` therefore left
-//! two shipped third-party crates out of the released attribution asset, which is the exact
-//! failure `docs/adr/0021` says this document exists to prevent. A review caught it.
+//! "third-party", and the first version of this module used it as if it did.** A crate vendored
+//! under `vendor/` and declared as a PATH dependency or a `[patch]` entry has no `source`.
+//! Filtering on `source` therefore left shipped third-party crates out of the released attribution
+//! asset (the allocator was one of them when this was found), which is the exact failure
+//! `docs/adr/0021` says this document exists to prevent. A review caught it.
 //!
 //! So the test is **workspace membership**, read off the root `Cargo.toml`'s `members` list and
 //! each member's own `name`. A source-less package that is not a member is a vendored path
@@ -328,12 +328,13 @@ the identifier is the canonical reference.\n\
   `docs/verifying-a-release.md` says how to read it.\n\
 - **Not the notice text of each dependency.** An Apache-2.0 crate's own `NOTICE` file lives in its\n\
   source tree rather than in its metadata, so nothing that reads metadata can render one.\n\
-- **The vendored trees ARE in it.** `mimalloc` and `libmimalloc-sys` live under `vendor/` and are\n\
-  declared as path dependencies, so they carry no registry source - and `sutura-cli` links the\n\
-  allocator on Linux, so they are rows below like anything else somebody else wrote. What selects a\n\
-  row is not being a workspace member, never the presence of a source. `VENDOR.md` records their\n\
-  upstream, commit and local changes and `REUSE.toml` records their licence per file; both are\n\
-  provenance, and neither puts a row in this file.\n\
+- **A vendored crate that `Cargo.lock` lists IS in it.** A crate under `vendor/` that is a path\n\
+  dependency or a `[patch]` entry carries no registry source, and it is a row below like anything\n\
+  else somebody else wrote. What selects a row is not being a workspace member, never the presence\n\
+  of a source. A vendored tree that `Cargo.lock` does not list is NOT a row: `vendor/adbc_clickhouse`\n\
+  is built by nix from its own lock. `VENDOR.md` records each tree's upstream, commit and local\n\
+  changes and `REUSE.toml` records their licence per file; both are provenance, and neither puts a\n\
+  row in this file.\n\
 - **Not an advisory statement.** Whether any of these has a vulnerability against it is\n\
   `cargo deny check` against the RustSec database, whose verdict is a run rather than a document.\n\
 \n\
@@ -826,11 +827,11 @@ mod tests {
     #[test]
     fn a_vendored_path_dependency_is_third_party_and_a_workspace_member_is_not() {
         // RED BEFORE GREEN, and this is the finding a review had to make: the first version of this
-        // module selected on the presence of a `source` line, so `mimalloc` and `libmimalloc-sys` -
-        // vendored under `vendor/`, declared as PATH dependencies, and LINKED by `sutura-cli` on
-        // Linux - were left out of the released attribution asset. That is the exact failure
-        // `docs/adr/0021` says this document exists to prevent, and the old code passed its own
-        // tests while doing it.
+        // module selected on the presence of a `source` line, so the vendored crates - declared
+        // as PATH dependencies or `[patch]` entries - were left out of the released attribution
+        // asset, the allocator among them (LINKED by `sutura-cli` on Linux, vendored at the time).
+        // That is the exact failure `docs/adr/0021` says this document exists to prevent, and the
+        // old code passed its own tests while doing it.
         //
         // So the assertion is about the pair: a source-less NON-member is in, a source-less member
         // is out.

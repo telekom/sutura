@@ -110,8 +110,8 @@ members = [
   "dev",
 ]
 # Vendored crates are EXCLUDED FROM MEMBERSHIP, a correctness fix: a path dependency inside the
-# workspace directory joins it, and `--workspace` builds every member whoever depends on it, so
-# Windows and macOS built the Linux-only vendored allocator on its own account. Excluding the whole
+# workspace directory joins it, and `--workspace` builds every member whoever depends on it, so a
+# vendored crate that only some targets need would be built on every one. Excluding the whole
 # directory by path prefix also keeps `--workspace` clippy and tests off third-party code.
 exclude = ["vendor"]
 [workspace.package]
@@ -652,14 +652,15 @@ schemars = { version = "1.2", default-features = false, features = ["derive", "s
 # `[target.'cfg(target_os = "linux")'.dependencies]` table, so a developer on macOS or
 # Windows never compiles the C.
 #
-# VENDORED, not taken from the registry: the published `libmimalloc-sys` bundles an older
-# mimalloc than the one we ship. `VENDOR.md` records the upstream, the tag, the hash and the
-# five local changes to the build script and both manifests.
+# Pinned EXACTLY: `libmimalloc-sys` carries its own copy of the C, so its version is the C's.
+# `cargo xtask check-mimalloc-defines` refuses a range or a path here. The security defines come
+# from `.cargo/config.toml`, and replace the one the `secure` feature sets; the per-target C flags
+# come from `nix/mimalloc.nix`.
 #
 # `secure` is the deliberate half of this, and the reason it is on is argued where the
 # allocator is wired up, in `crates/sutura-cli/src/main.rs`.
 # The Alpine/Tweag mimalloc C patch does not apply to this build; see issue #5.
-mimalloc = { path = "vendor/mimalloc_rust", features = ["secure"] }
+mimalloc = { version = "=3.7.3", features = ["secure"] }
 
 # ---------------------------------------------------------------- lints ----
 # A misspelled or removed lint name in the tables below is a silent no-op: it warns on
@@ -752,10 +753,9 @@ all = { level = "deny", priority = -3 }
 nursery = { level = "deny", priority = -3 }
 cargo = { level = "deny", priority = -3 }
 # One exception to `cargo`, and it is not about our code. `negative_feature_names` fires on
-# `no_thp`, a feature of the VENDORED `libmimalloc-sys` - upstream's name, which we will not
-# rename because a local edit there is a divergence to maintain and `build.rs` reads it. The
+# `no_thp`, a feature of `libmimalloc-sys` - upstream's name, which we cannot rename. The
 # lint inspects the whole dependency graph rather than the crate being compiled, so it is
-# reported against every one of our crates and cannot be scoped to the vendored package.
+# reported against every one of our crates and cannot be scoped to that package.
 # Nothing of ours has a negative feature name; if that changes, this line is what hides it.
 negative_feature_names = "allow"
 pedantic = { level = "warn", priority = -2 }

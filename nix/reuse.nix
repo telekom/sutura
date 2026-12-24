@@ -29,7 +29,7 @@
 # a TODO. The obvious one - every path `VENDOR.md` names must have its own block - is WRONG: of the
 # ten paths that file lists, most are recorded as *"Rewritten, not copied"*, so Apache-2.0 is the
 # correct answer for them and a gate demanding a foreign licence would fail on correct code. Only
-# the mirrored skills and the two vendored allocator trees are true copies. Telling those apart is
+# the mirrored skills and the vendored crates under `vendor/` are true copies. Telling those apart is
 # what `VENDOR.md` is for, and it is a review question.
 { pkgs, src }:
 

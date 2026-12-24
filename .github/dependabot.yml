@@ -52,9 +52,12 @@ updates:
       # family is excluded to reach its own group. oracledb, the one pre-release pinned today, is
       # excluded by NAME: Dependabot classed its beta.3 -> beta.4 API break as a patch, and
       # `update-types` has no pre-release class, so a second pre-release rides here unless named.
+      # mimalloc and libmimalloc-sys are excluded by NAME so a bump of the allocator, whose C is
+      # built with the posture `check-mimalloc-defines` holds, falls to `each-across-directories` and
+      # arrives alone rather than inside a sweep of unrelated patches.
       patch-level:
         patterns: ["*"]
-        exclude-patterns: ["arrow*", "parquet", "datafusion*", "adbc*", "oracledb"]
+        exclude-patterns: ["arrow*", "parquet", "datafusion*", "adbc*", "oracledb", "mimalloc", "libmimalloc-sys"]
         update-types: ["patch"]
       # Arrow is a type vocabulary: DataFusion, ADBC and arrow-* must land one major together or
       # `check-arrow` goes red on the half that merged. No `group-by` here, because

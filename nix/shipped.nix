@@ -26,8 +26,7 @@
 , commonArgs
 , inheritedArtifacts
 , auditable
-, mimallocFor
-, optLevelFor
+, mimalloc
 # The per-triple ADBC BigQuery driver derivations, from `nix/bigquery-adbc-drivers.nix`. Read for
 # their `c-archive` half only - see `adbcArchiveFor`.
 , adbcDrivers
@@ -264,8 +263,6 @@ let
     let
       args = commonArgs // {
         CARGO_PROFILE = profile;
-        # The prebuilt archive, so the build script links it instead of compiling the C.
-        SUTURA_MIMALLOC_LIB_DIR = "${mimallocFor { targetPkgs = pkgs; optLevel = optLevelFor profile; isMusl = false; }}/lib";
       };
     in
     # `doCheck = false` ON THE DEPS DERIVATION, stated rather than defaulted because
@@ -356,60 +353,28 @@ let
 
   crossEnv = { target, profile }:
     let
-      isMusl = pkgs.lib.hasSuffix "-linux-musl" target;
       crossPkgs = crossPkgsFor target;
       crossLib = (crane.mkLib crossPkgs).overrideToolchain
         (p: p.rust-bin.fromRustupToolchainFile ../devco/rust-toolchain-nightly.toml);
       args = commonArgs // {
         CARGO_BUILD_TARGET = target;
         CARGO_PROFILE = profile;
-        # The prebuilt archive for THIS target. See `mimallocFor`.
-        SUTURA_MIMALLOC_LIB_DIR = "${mimallocFor { targetPkgs = crossPkgs; optLevel = optLevelFor profile; inherit isMusl; }}/lib";
         # Tests cannot run for a foreign architecture on this host; the native build
         # and CI's gates job cover correctness.
         doCheck = false;
         strictDeps = true;
-      } // pkgs.lib.optionalAttrs isMusl {
-        # THE C COMPILER. mimalloc is C, so a musl target needs a compiler that knows
-        # MUSL's headers rather than the host's - compile against glibc headers and link
-        # against musl and mimalloc takes its `__GLIBC__` code paths. Nothing is added to
-        # `nativeBuildInputs` for it: `crossPkgs.stdenv` already carries the musl cross
-        # cc, and crane's `mkCrossToolchainEnv` exports it to the `cc` crate as
-        # `CC_<triple>` / `CXX_<triple>` / `AR_<triple>` plus the `TARGET_*` aliases, and
-        # to cargo as `CARGO_TARGET_<TRIPLE>_LINKER`. The static-linking rustflags are in
-        # `.cargo/config.toml`, which explains why they cannot live here.
-        #
-        # `-DMI_LIBC_MUSL=1` is upstream's musl switch, and it has to be a COMPILE DEFINE
-        # rather than the environment variable of the same name: that name is a CMake
-        # option, and `libmimalloc-sys` builds with the `cc` crate and never reads it.
-        # nixpkgs' own mimalloc derivation sets it whenever the host libc is musl. In
-        # an earlier mimalloc major it switches off `MI_USE_BUILTIN_THREAD_POINTER`
-        # (`include/mimalloc/prim.h`), so the thread id comes from the TLS slot instead of
-        # `__builtin_thread_pointer`. `CFLAGS_<triple>` is the `cc` crate's per-target
-        # hook; it is appended to the flags cc already computed, not a replacement for
-        # them, and it beats `TARGET_CFLAGS` / `CFLAGS` in cc's lookup order so nothing
-        # in the sandbox can shadow it.
-        "CFLAGS_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "-DMI_LIBC_MUSL=1";
-      };
+      } // mimalloc.cflagsFor target;
+      # THE C COMPILER FOR A MUSL TARGET. mimalloc is C, so a musl target needs a compiler that
+      # knows MUSL's headers rather than the host's - compile against glibc headers and link
+      # against musl and mimalloc takes its `__GLIBC__` code paths. Nothing is added to
+      # `nativeBuildInputs` for it: `crossPkgs.stdenv` already carries the musl cross cc, and
+      # crane's `mkCrossToolchainEnv` exports it to the `cc` crate as `CC_<triple>` /
+      # `CXX_<triple>` / `AR_<triple>` plus the `TARGET_*` aliases, and to cargo as
+      # `CARGO_TARGET_<TRIPLE>_LINKER`. The static-linking rustflags are in `.cargo/config.toml`,
+      # which explains why they cannot live here. The C flags that differ per target are
+      # `nix/mimalloc.nix`'s; upstream's build script defines `MI_LIBC_MUSL` for a musl target itself.
     in
     { inherit crossLib args; };
-
-  # THE ALLOCATOR ARCHIVE OF EVERY RELEASE TRIPLE, AND NOTHING ELSE: one `nix build` that realises
-  # `nix/mimalloc.nix` for each, so the derivation's own assertion over the security defines runs
-  # for `aarch64-unknown-linux-musl` too. A pull request links only two triples (`cross-link.yml`),
-  # and no binary is linked here. At the `ci` profile, like the link check; the defines do not vary
-  # with the profile, only the optimisation level does. Limit: it proves what the compiler is told for
-  # that triple (`nix/mimalloc.nix` says exactly what), not what a linked binary does.
-  mimallocArchives = pkgs.linkFarm "mimalloc-archives" (map
-    (t: {
-      name = t;
-      path = mimallocFor {
-        targetPkgs = if t == hostRustTarget then pkgs else crossPkgsFor t;
-        optLevel = optLevelFor "ci";
-        isMusl = pkgs.lib.hasSuffix "-linux-musl" t;
-      };
-    })
-    releaseTargets);
 
   # ALL FOUR LINKED DRIVERS IN ONE STATIC MUSL BINARY, RUN - `github.com/telekom/sutura#913`'s musl
   # decision, in a TEST build: the release hands its link the same archives
@@ -947,7 +912,6 @@ in
     imageTargets
     linkedDriversTests
     keyFor
-    mimallocArchives
     nativeBinaries
     localImages
     nativeFor

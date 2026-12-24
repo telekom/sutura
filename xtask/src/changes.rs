@@ -363,7 +363,7 @@ pub(crate) fn run_classify(args: &[String]) -> Verdict {
 /// A path dependency inside the repository has a real `Cargo.toml` with a real package name,
 /// so `owning_package` finds it - but it is not in the root workspace's member list, and
 /// `cargo check -p <name>` then fails with "did not match any packages". That is what
-/// broke the commit hook twice: the vendored allocator is `[workspace] exclude`d, and the fuzz
+/// broke the commit hook twice: a vendored crate is `[workspace] exclude`d, and the fuzz
 /// crate is a workspace of its own (its `Cargo.toml` carries an empty `[workspace]` table
 /// rather than an exclusion, but the outcome for this question is the same - it resolves with
 /// its own lock and its own `#![no_main]` harness, and the root workspace's `cargo check`

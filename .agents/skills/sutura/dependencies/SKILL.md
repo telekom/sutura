@@ -130,16 +130,22 @@ client resolves as ONE `ureq`, the version `docs/adr/0018`'s cost was measured a
 none of the two client crates `docs/adr/0023`'s no-client measurement forbids resolves in the lock
 at all.
 
-`cargo xtask check-mimalloc-defines` is the gate for the vendored allocator's compile-time posture: the
-two defines (`MI_SECURE=4`, `MI_PADDING_CHECK_BYTES=1`) are ONE closed list, `.cargo/config.toml`'s
-`[env] MIMALLOC_DEFINES`, read by the vendored `build.rs` and by `nix/mimalloc.nix`. The gate refuses a
-weakened, widened or unforced entry, a second copy of a define in either reader, any other `[env]` key
-in that file (an allowlist), a `[build]` `rustc-wrapper`, `rustc-workspace-wrapper` or `rustc` key, an
-extensionless `.cargo/config`, and a `[target.*.mimalloc]` table. It reads text and only those parts of
-that one config file: other `[build]` keys, other `[target.*]` keys, other tables, the shell, other cargo configs and `--config`
-are not read, and the bare-cargo build is not read back. The header of `xtask/src/mimalloc_defines.rs`
-lists the limits; `VENDOR.md` lists each mechanism with its limit, including that the runtime
-read-back runs for one triple only.
+`cargo xtask check-mimalloc-defines` is the gate for the allocator, which is a registry crate
+(`mimalloc` and `libmimalloc-sys`, one exact version, C included). It holds five things: the two defines
+(`MI_SECURE=4`, `MI_PADDING_CHECK_BYTES=1`) are ONE closed list, `.cargo/config.toml`'s `[env]
+MIMALLOC_DEFINES`, which `nix/mimalloc.nix` copies into the crane derivations and writes no second copy
+of; the root `Cargo.toml` pins `mimalloc` with `=MAJOR.MINOR.PATCH`, `features = ["secure"]` and no `path`, `git`,
+`registry` or `package`; `Cargo.lock` holds both packages at that version from the crates.io index with a
+checksum; and the config has no other `[env]` key, no `[build]` `rustc-wrapper`, `rustc-workspace-wrapper`
+or `rustc`, no extensionless `.cargo/config`, no `[source]` or `[patch]` table, no `[target.*.mimalloc]` table and
+no top-level key other than `target`, `env`, `build`, `source` and `patch` (`paths` overrides dependencies);
+in `Cargo.lock` only `mimalloc` depends on `libmimalloc-sys` and only `sutura-cli` on `mimalloc`. It reads text, and only those parts of the config file. A registry build script is not gated: it
+reads its own environment. The crates.io checksum shows a download is the published crate, not that the
+published C is the upstream tag. The header of
+`xtask/src/mimalloc_defines.rs` lists the limits; `VENDOR.md` says what the runtime read-back shows and
+that it runs for one triple only. Bumping the allocator is a `Cargo.toml` edit to the pin, so the
+`cross-link` suite is selected by `**/Cargo.toml`, and by `Cargo.lock` for a lock-only change.
+Dependabot's `patch-level` group excludes both crates, so each bump arrives alone.
 
 ## Dependabot pull requests: what lands alone, what needs a human
 
