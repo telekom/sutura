@@ -3263,10 +3263,12 @@ crate that the workspace resolves at all features, which is more than <code>sutu
 <code>Cargo.lock</code> as soon as a dependency moves, and Dependabot runs with a read-only token and cannot
 regenerate it. The release generates the document from the <code>Cargo.lock</code> of the tag that it
 publishes.</p>
-<p><strong>It names vendored code too.</strong> The two crates under <code>vendor/mimalloc_rust</code> are path dependencies,
-not registry crates, and <code>sutura-cli</code> links the allocator on Linux. They are rows like any other
-third-party code. A row depends on the crate not being a workspace member, never on where the code
-came from.</p>
+<p><strong>It names vendored code that <code>Cargo.lock</code> lists.</strong> A vendored crate that is a path dependency or a
+<code>[patch]</code> entry has no registry source in <code>Cargo.lock</code>, and it is a row like any other third-party
+code. A row depends on the crate not being a workspace member, never on where the code came from. A
+vendored tree that <code>Cargo.lock</code> does not list is not a row: <code>vendor/adbc_clickhouse</code> is built by nix
+from its own lock. The allocator (<code>mimalloc</code> and <code>libmimalloc-sys</code>) is not vendored: it comes from the
+registry, and its <code>Cargo.lock</code> entries carry the crates.io checksum.</p>
 <p><strong>Neither document carries the notice text of each dependency.</strong> The <code>NOTICE</code> file of an Apache-2.0
 crate lives in its source tree, not in its metadata, so nothing that reads metadata can render it.</p>
 
